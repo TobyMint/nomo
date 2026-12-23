@@ -44,6 +44,7 @@ jobs:
         with:
           name: Nomo-personal-windows-x64-${{ github.run_number }}
           path: .artifacts/packages/*.zip
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
