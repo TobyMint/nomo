@@ -312,9 +312,31 @@ fn typed_block(parsed: &ParsedWindow, at: usize, eol: &str) -> Option<EditResult
     None
 }
 
+/// 仅回收独占图片的对齐段落。直接检查标签间的源码，避免误删不可见的注释、链接或其他内容。
+fn delete_aligned_image(parsed: &ParsedWindow, range: Range<usize>) -> Option<EditResult> {
+    let source = &parsed.source;
+    let fragment = parsed.html_fragments.iter().find(|f|
+        f.label == "<p>" && f.source.start < range.start && range.end < f.source.end)?;
+    let run = fragment.cells.iter().flat_map(|cell| &cell.runs).find(|run| run.source == range)?;
+    if !matches!(run.atom, Some(super::html_table::InlineAtom::Image { .. })) { return None; }
+    let block = fragment.source.clone();
+    let tag = super::nomo_syntax::html_tag(source, block.start)?;
+    if tag.attrs.len() != 1 || !matches!(tag.attrs.get("align")?.as_str(), "left" | "center" | "right")
+        || !source.get(tag.end..range.start)?.trim_ascii().is_empty()
+        || !source.get(range.end..block.end)?.trim_ascii_start().eq_ignore_ascii_case("</p>") {
+        return None;
+    }
+    Some(replace(parsed, block.clone(), String::new(), block.start))
+}
+
 pub(super) fn semantic(parsed: &ParsedWindow, selection: DocumentSelection, intent: &EditIntent) -> Option<EditResult> {
     let range = local_range(&parsed.source, parsed.identity.from_byte, selection.range()).ok()?;
-    if !range.is_empty() { return None; }
+    if !range.is_empty() {
+        return match intent {
+            EditIntent::Backspace | EditIntent::Delete if !parsed.context.source_only => delete_aligned_image(parsed, range),
+            _ => None,
+        };
+    }
     let at = range.start;
     let source = &*parsed.source;
     if matches!(intent, EditIntent::Backspace) && let Some(result) = delete_empty_heading(parsed, at) {

@@ -1361,6 +1361,49 @@ mod tests {
     }
 
     #[test]
+    fn personal_aligned_image_delete() {
+        let img = r#"<img src="a.png" alt="pasted-image.png">"#;
+        let select = |source: &str| {
+            let start = 100 + source.find(img).unwrap() as u64;
+            DocumentSelection { anchor_byte: start, head_byte: start + img.len() as u64 }
+        };
+        for align in ["left", "center", "right"] {
+            for eol in ["\n", "\r\n"] {
+                let prefix = format!("# 标题{eol}{eol}");
+                let block = format!("<p align=\"{align}\">{eol}  {img}{eol}</p>");
+                let source = format!("{prefix}{block}{eol}{eol}后文");
+                let parsed = fixture(&source);
+                let sel = select(&source);
+                let reverse = DocumentSelection { anchor_byte: sel.head_byte, head_byte: sel.anchor_byte };
+                for selection in [sel, reverse] {
+                    for key in [EditIntent::Backspace, EditIntent::Delete] {
+                        let raw = apply(&parsed, selection, key.clone()).unwrap();
+                        assert_eq!(edited(&parsed, &raw.edits), source.replace(img, ""));
+                        let result = apply_semantic(&parsed, selection, key).unwrap();
+                        assert_eq!(result.edits.len(), 1);
+                        assert_eq!(edited(&parsed, &result.edits), source.replace(&block, ""));
+                        assert_eq!(result.selection, DocumentSelection::caret(100 + prefix.len() as u64));
+                    }
+                }
+            }
+        }
+        for source in [
+            format!("<p align=\"center\">说明{img}</p>"),
+            format!("<p align=\"center\" id=\"keep\">{img}</p>"),
+            format!("<p>{img}</p>"),
+            format!("<p align=\"center\">{img}<img src=\"b.png\"></p>"),
+        ] {
+            let parsed = fixture(&source);
+            let result = apply_semantic(&parsed, select(&source), EditIntent::Backspace).unwrap();
+            assert_eq!(edited(&parsed, &result.edits), source.replace(img, ""));
+        }
+        let source = format!("<p align=\"center\">{img}</p>");
+        let parsed = fixture(&source);
+        let result = apply_semantic(&parsed, select(&source), EditIntent::Delete).unwrap();
+        assert_eq!(edited(&parsed, &result.edits), "");
+    }
+
+    #[test]
     fn selection_replacement_repairs_both_markdown_edges_only_in_semantic_mode() {
         use EditIntent::{Delete, Replace};
         for (case, expected) in [
